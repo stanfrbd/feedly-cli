@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ..api.url_resolution import validate_url
+from ..api.url_validation import validate_url
 from ..errors import FeedlyError
 from .errors import InputError
 

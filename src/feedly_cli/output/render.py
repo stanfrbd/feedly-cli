@@ -26,12 +26,11 @@ def render(
     context = context or {}
     if command == "articles" and action == "resolve-url" and isinstance(value, dict):
         target = stream if stream is not None else sys.stdout
-        target.write("Resolved article\n")
+        target.write("Imported article\n")
         for label, key in (
             ("Entry ID", "entryId"),
             ("URL", "url"),
-            ("Source stream", "streamId"),
-            ("Pages scanned", "pagesScanned"),
+            ("Board", "boardId"),
         ):
             target.write(f"  {label}: {clean_line(value.get(key))}\n")
         return

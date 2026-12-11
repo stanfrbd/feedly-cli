@@ -63,13 +63,7 @@ def render_mutation(value: Any, context: dict[str, Any], action: str, stream: An
     )
     entry_id = context.get("entry_id") or context.get("entryId") or result.get("entryId")
     url = context.get("url") or result.get("url")
-    dry_run = bool(context.get("dry_run") or context.get("dryRun") or result.get("dryRun"))
-    if dry_run:
-        message = "Resolved article; no board change was made."
-    elif action == "add-entry" or board_id or entry_id:
-        message = "Added article to board."
-    else:
-        message = "Board updated."
+    message = "Added article to board."
     console = create_console(stream)
     console.print(literal(message))
     target = stream if stream is not None else sys.stdout

@@ -5,94 +5,67 @@ import pytest
 from feedly_cli import cli
 from feedly_cli.errors import FeedlyError
 
+URL = "https://example.test/article"
+BOARD_ID = "enterprise/example/tag/board"
 
-def test_resolver_cli_json_schema_and_options(run_cli, client):
+
+def test_resolve_url_warns_when_board_variable_is_missing_before_auth(monkeypatch, capsys):
+    monkeypatch.delenv("FEEDLY_RESOLVE_URL_BOARD_ID", raising=False)
+    monkeypatch.delenv("FEEDLY_TOKEN", raising=False)
+    monkeypatch.setattr(
+        cli.app,
+        "create_client",
+        lambda: pytest.fail("client creation should not run when the board ID is missing"),
+    )
+
+    code = cli.main(["--json", "articles", "resolve-url", URL])
+    captured = capsys.readouterr()
+
+    assert code == 2 and not captured.out
+    assert "FEEDLY_RESOLVE_URL_BOARD_ID is not set" in json.loads(captured.err)["error"]["message"]
+
+
+def test_resolve_url_imports_to_configured_board(monkeypatch, run_cli, client):
     value = {
         "entryId": "entry",
-        "url": "https://example.test/article",
-        "streamId": "source",
-        "pagesScanned": 2,
+        "url": URL,
+        "boardId": BOARD_ID,
+        "method": "board_import",
     }
-    client.resolve_article_url.return_value = value
-    code, out, err = run_cli(
-        [
-            "articles",
-            "resolve-url",
-            value["url"],
-            "--source-stream",
-            "source",
-            "--max-pages",
-            "4",
-            "--count",
-            "3",
-            "--continuation",
-            "prior",
-        ]
-    )
+    client.import_url_to_board.return_value = value
+    monkeypatch.setenv("FEEDLY_RESOLVE_URL_BOARD_ID", BOARD_ID)
+
+    code, out, err = run_cli(["articles", "resolve-url", URL])
+
     assert code == 0 and not err and json.loads(out) == value
-    client.resolve_article_url.assert_called_once_with(
-        value["url"], stream_id="source", count=3, max_pages=4, continuation="prior"
+    client.import_url_to_board.assert_called_once_with(BOARD_ID, URL)
+
+
+@pytest.mark.parametrize(
+    "legacy_option", ["--source-stream", "--stream-id", "--count", "--max-pages", "--continuation"]
+)
+def test_resolve_url_no_longer_accepts_scan_options(run_cli, client, legacy_option):
+    code, out, err = run_cli(["articles", "resolve-url", URL, legacy_option, "x"])
+    assert code == 2 and not out
+    assert "unrecognized arguments" in json.loads(err)["error"]["message"]
+    client.import_url_to_board.assert_not_called()
+
+
+def test_resolve_url_import_error_is_reported(monkeypatch, run_cli, client):
+    monkeypatch.setenv("FEEDLY_RESOLVE_URL_BOARD_ID", BOARD_ID)
+    client.import_url_to_board.side_effect = FeedlyError(
+        "permission_denied",
+        "The API token does not have permission for this operation.",
+        status=403,
     )
-    client.add_url_to_board.assert_not_called()
-
-
-def test_resolver_human_copyable_fields(monkeypatch, capsys, client):
-    entry_id = "entry/" + "abcdef" * 30
-    url = "https://example.test/" + "path/" * 30
-    client.resolve_article_url.return_value = {
-        "entryId": entry_id,
-        "url": url,
-        "streamId": "source",
-        "pagesScanned": 1,
-    }
-    monkeypatch.setattr(cli.app, "create_client", lambda: client)
-    monkeypatch.setenv("COLUMNS", "40")
-    assert cli.main(["articles", "resolve-url", url]) == 0
-    captured = capsys.readouterr()
-    assert entry_id in captured.out and url in captured.out
-    assert "Pages scanned: 1" in captured.out and not captured.err
-
-
-@pytest.mark.parametrize("args", [["--count", "101"], ["--max-pages", "0"], ["--markdown"]])
-def test_resolver_invalid_options_fail_before_auth(monkeypatch, client, args):
-    monkeypatch.delenv("FEEDLY_TOKEN", raising=False)
-    assert cli.main(["articles", "resolve-url", "https://example.test", *args]) == 2
-    client.resolve_article_url.assert_not_called()
-
-
-def test_resolver_incomplete_error_exposes_resume_in_json(run_cli, client):
-    client.resolve_article_url.side_effect = FeedlyError(
-        "api_error", "incomplete scan", details={"continuation": "next"}
-    )
-    code, out, err = run_cli(["articles", "resolve-url", "https://example.test"])
-    assert code == 6 and not out
-    assert json.loads(err)["error"]["details"]["continuation"] == "next"
+    code, out, err = run_cli(["articles", "resolve-url", URL])
+    assert code == 3 and not out
+    error = json.loads(err)["error"]
+    assert error["code"] == "permission_denied"
+    assert error["category"] == "permission"
 
 
 @pytest.mark.parametrize("json_mode", [False, True])
-def test_resolver_ambiguity_exposes_copyable_ids(monkeypatch, capsys, client, json_mode):
-    entry_ids = ["entry/" + "abcdef" * 30, "entry/" + "uvwxyz" * 30]
-    details = {"pagesScanned": 6, "matchingEntries": 2, "matchingEntryIds": entry_ids}
-    client.resolve_article_url.side_effect = FeedlyError(
-        "api_error", "URL resolution is ambiguous.", details=details
-    )
-    monkeypatch.setattr(cli.app, "create_client", lambda: client)
-    monkeypatch.setenv("COLUMNS", "40")
-    args = ["articles", "resolve-url", "https://example.test/article"]
-    if json_mode:
-        args.append("--json")
-    assert cli.main(args) == 6
-    captured = capsys.readouterr()
-    assert not captured.out
-    if json_mode:
-        assert json.loads(captured.err)["error"]["details"] == details
-    else:
-        assert "Matching entry IDs" in captured.err
-        assert all(f"  {entry_id}\n" in captured.err for entry_id in entry_ids)
-    client.add_url_to_board.assert_not_called()
-
-
-@pytest.mark.parametrize("command", ["articles", "boards"])
 @pytest.mark.parametrize(
     "url",
     [
@@ -102,22 +75,17 @@ def test_resolver_ambiguity_exposes_copyable_ids(monkeypatch, capsys, client, js
         "https://example.test/\n",
     ],
 )
-@pytest.mark.parametrize("json_mode", [False, True])
-def test_unsafe_urls_rejected_before_auth_no_input_echo(
-    monkeypatch, capsys, client, command, url, json_mode
-):
-    monkeypatch.delenv("FEEDLY_TOKEN", raising=False)
-    args = (
-        ["articles", "resolve-url", url]
-        if command == "articles"
-        else ["boards", "add-url", "board", url]
-    )
+def test_unsafe_urls_rejected_before_auth(monkeypatch, capsys, client, url, json_mode):
+    monkeypatch.setenv("FEEDLY_RESOLVE_URL_BOARD_ID", BOARD_ID)
     if json_mode:
-        args.append("--json")
-    assert cli.main(args) == 2
-    captured = capsys.readouterr()
-    assert not captured.out and "password" not in captured.err and url not in captured.err
-    if json_mode:
-        assert json.loads(captured.err)["error"]["category"] == "usage"
-    client.resolve_article_url.assert_not_called()
-    client.add_url_to_board.assert_not_called()
+        code = cli.main(["--json", "articles", "resolve-url", url])
+        captured = capsys.readouterr()
+        out, err = captured.out, captured.err
+    else:
+        monkeypatch.setattr(cli.app, "create_client", lambda: client)
+        code = cli.main(["articles", "resolve-url", url])
+        captured = capsys.readouterr()
+        out, err = captured.out, captured.err
+    assert code == 2 and not out
+    assert "password" not in err and url not in err
+    client.import_url_to_board.assert_not_called()

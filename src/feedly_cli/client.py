@@ -11,9 +11,7 @@ from .api.discovery import DiscoveryAPI
 from .api.search import SearchAPI
 from .api.streams import StreamAPI
 from .api.transport import DEFAULT_API_BASE, DEFAULT_TIMEOUT, APITransport
-from .api.url_resolution import resolve_url, validate_url
 from .api.vulnerabilities import VulnerabilityAPI
-from .errors import FeedlyError
 
 
 class FeedlyClient:
@@ -33,7 +31,7 @@ class FeedlyClient:
         self._discovery_api = DiscoveryAPI(self._transport)
         self._stream_api = StreamAPI(self._transport)
         self._article_api = ArticleAPI(self._transport)
-        self._board_api = BoardAPI(self._transport, self._stream_api, self._discovery_api)
+        self._board_api = BoardAPI(self._transport, self._stream_api)
         self._search_api = SearchAPI(self._transport, self._article_api, self._discovery_api)
         self._vulnerability_api = VulnerabilityAPI(self._transport)
 
@@ -71,31 +69,6 @@ class FeedlyClient:
     def entry(self, entry_id: str) -> Any:
         return self._article_api.entry(entry_id)
 
-    def resolve_article_url(
-        self,
-        url: str,
-        *,
-        stream_id: str | None = None,
-        count: int = 100,
-        max_pages: int = 10,
-        continuation: str | None = None,
-    ) -> dict[str, Any]:
-        validate_url(url)
-        source_stream = stream_id or self._discovery_api.default_enterprise_stream()
-        if not source_stream:
-            raise FeedlyError(
-                "bad_request",
-                "Provide --source-stream for URL resolution without an enterprise default stream.",
-            )
-        return resolve_url(
-            self._stream_api,
-            source_stream,
-            url,
-            count=count,
-            max_pages=max_pages,
-            continuation=continuation,
-        )
-
     def entries(self, entry_ids: list[str]) -> Any:
         return self._article_api.entries(entry_ids)
 
@@ -114,6 +87,9 @@ class FeedlyClient:
     def add_entry_to_board(self, board_id: str, entry_id: str) -> Any:
         return self._board_api.add_entry(board_id, entry_id)
 
+    def import_url_to_board(self, board_id: str, url: str) -> dict[str, Any]:
+        return self._board_api.import_url(board_id, url)
+
     def board_watch(
         self,
         board_id: str,
@@ -127,20 +103,8 @@ class FeedlyClient:
         self,
         board_id: str,
         url: str,
-        *,
-        dry_run: bool = False,
-        stream_id: str | None = None,
-        max_pages: int = 10,
-        count: int = 100,
     ) -> Any:
-        return self._board_api.add_url(
-            board_id,
-            url,
-            dry_run=dry_run,
-            stream_id=stream_id,
-            max_pages=max_pages,
-            count=count,
-        )
+        return self._board_api.add_url(board_id, url)
 
     def search(
         self,

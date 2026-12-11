@@ -1,4 +1,4 @@
-"""Team board operations and bounded article URL resolution."""
+"""Team board operations and publisher URL imports."""
 
 from __future__ import annotations
 
@@ -7,10 +7,9 @@ from urllib.parse import quote
 
 from feedly_cli.errors import FeedlyError
 
-from .discovery import DiscoveryAPI
 from .streams import StreamAPI
 from .transport import APITransport
-from .url_resolution import resolve_url, validate_url
+from .url_validation import validate_url
 
 
 class BoardAPI:
@@ -18,11 +17,9 @@ class BoardAPI:
         self,
         transport: APITransport,
         streams: StreamAPI,
-        discovery: DiscoveryAPI,
     ) -> None:
         self.transport = transport
         self.streams = streams
-        self.discovery = discovery
 
     def stream(
         self,
@@ -39,6 +36,44 @@ class BoardAPI:
             method="put",
             data={"entryId": entry_id},
         )
+
+    def import_url(self, board_id: str, url: str) -> dict[str, Any]:
+        """Import a publisher URL directly into a board and return its Feedly ID."""
+        validate_url(url)
+        response = self.transport.request(
+            "/v3/entries/",
+            method="post",
+            data={
+                "tags": [{"id": board_id}],
+                "alternate": [{"href": url, "type": "text/html"}],
+            },
+        )
+        if (
+            not isinstance(response, list)
+            or not response
+            or any(not isinstance(entry_id, str) or not entry_id for entry_id in response)
+        ):
+            raise FeedlyError(
+                "api_error",
+                "Feedly returned no valid entry ID after importing the URL.",
+                details={"boardId": board_id, "url": url, "response": response},
+            )
+        if len(set(response)) > 1:
+            raise FeedlyError(
+                "api_error",
+                "Feedly returned multiple entry IDs after importing one URL.",
+                details={
+                    "boardId": board_id,
+                    "url": url,
+                    "matchingEntryIds": sorted(set(response)),
+                },
+            )
+        return {
+            "entryId": response[0],
+            "url": url,
+            "boardId": board_id,
+            "method": "board_import",
+        }
 
     def watch(
         self,
@@ -80,32 +115,5 @@ class BoardAPI:
         self,
         board_id: str,
         url: str,
-        *,
-        dry_run: bool = False,
-        stream_id: str | None = None,
-        max_pages: int = 10,
-        count: int = 100,
     ) -> Any:
-        validate_url(url)
-        source_stream = (
-            stream_id
-            or _global_stream_for_board(board_id)
-            or self.discovery.default_enterprise_stream()
-        )
-        if source_stream is None:
-            raise FeedlyError(
-                "bad_request",
-                "Pass an enterprise or personal board ID, or provide stream_id for URL resolution.",
-            )
-        resolved = resolve_url(self.streams, source_stream, url, count=count, max_pages=max_pages)
-        entry_id = resolved["entryId"]
-        if dry_run:
-            return {"boardId": board_id, "entryId": entry_id, "url": url, "dryRun": True}
-        return self.add_entry(board_id, entry_id)
-
-
-def _global_stream_for_board(board_id: str) -> str | None:
-    parts = board_id.split("/")
-    if len(parts) >= 4 and parts[0] in {"enterprise", "user"} and parts[2] == "tag":
-        return f"{parts[0]}/{parts[1]}/category/global.all"
-    return None
+        return self.import_url(board_id, url)

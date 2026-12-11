@@ -21,14 +21,7 @@ def _read_board(args: argparse.Namespace, client: FeedlyClient) -> Any:
 
 
 def _add_url(args: argparse.Namespace, client: FeedlyClient) -> Any:
-    return client.add_url_to_board(
-        args.id,
-        args.url,
-        dry_run=args.dry_run,
-        stream_id=args.source_stream,
-        max_pages=args.max_pages,
-        count=args.count,
-    )
+    return client.add_url_to_board(args.id, args.url)
 
 
 def _add_entry(args: argparse.Namespace, client: FeedlyClient) -> Any:
@@ -94,24 +87,6 @@ def register(commands: argparse._SubParsersAction) -> None:
     board_add = actions.add_parser("add-url", help="add a URL to a board")
     board_add.add_argument("id", help="board ID")
     board_add.add_argument("url", type=http_url, help="article URL to add")
-    board_add.add_argument(
-        "--source-stream",
-        "--stream-id",
-        dest="source_stream",
-        help="stream to search when resolving the URL",
-    )
-    board_add.add_argument(
-        "--max-pages",
-        type=positive_int,
-        default=10,
-        help="maximum source pages to scan (default: 10)",
-    )
-    board_add.add_argument(
-        "--count", type=positive_int, default=100, help="entries per source page (default: 100)"
-    )
-    board_add.add_argument(
-        "--dry-run", action="store_true", help="resolve the article without adding it"
-    )
     board_add.set_defaults(handler=_add_url)
 
     board_entry = actions.add_parser("add-entry", help="add an existing Feedly entry to a board")

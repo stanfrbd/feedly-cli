@@ -8,6 +8,7 @@ The [customer script](https://github.com/feedly/sample-customer-scripts/blob/mai
 | --- | --- | --- |
 | Read articles in a board, folder, or AI Feed | `GET /v3/streams/contents` | [Collect articles](https://developers.feedly.com/reference/collect-articles) |
 | Read an article | `GET /v3/entries/{entryId}` | [Article metadata](https://developers.feedly.com/reference/get-article-metadata) |
+| Import a URL into a board | `POST /v3/entries/` with a board tag and `alternate.href` | [Create and tag an entry](https://docs.feedly.com/reference/entries-api#create-and-tag-an-entry) |
 | Fetch matching articles in batches | `POST /v3/entries/.mget` | [Multiple article metadata](https://developers.feedly.com/reference/get-multiple-article-metadata) |
 | List Enterprise boards | `GET /v3/enterprise/tags` | [Team boards](https://developers.feedly.com/reference/get-list-of-team-boards) |
 | List Enterprise folders | `GET /v3/enterprise/collections` | [Team folders](https://developers.feedly.com/reference/getteamfolders) |
@@ -21,9 +22,7 @@ The [customer script](https://github.com/feedly/sample-customer-scripts/blob/mai
 
 ## URL resolution
 
-Multiple distinct matching IDs on the first matching page remain an ambiguity error (`api_error`, exit 6), including for `boards add-url`; no candidate is selected or written automatically. Error details include the sorted, deduplicated `matchingEntryIds` list, `matchingEntries` count and `pagesScanned`. Human-readable errors show complete, copyable candidate IDs. These candidates cover that page only, not unscanned pages or other streams.
-
-The current board API accepts article IDs. `articles resolve-url` performs a read-only bounded stream scan and returns `entryId`, the requested `url`, `streamId` and `pagesScanned`. `boards add-url` reuses this resolver before submitting its article ID, preserving its existing dry-run response. Both match `canonicalUrl`, `url` or `alternate.href` exactly without URL normalization or external ingestion. Use a source stream containing the article for predictable resolution. Exhaustion without a match is `not_found`, not global absence; a page-limit hit with more entries is an incomplete `api_error` containing a continuation in error details. `articles resolve-url --continuation TOKEN` resumes within the same source/URL. Malformed pages, invalid matching IDs and repeated continuation tokens fail explicitly. `boards add-url --dry-run` resolves the ID without writing to the board.
+`articles resolve-url` requires `FEEDLY_RESOLVE_URL_BOARD_ID`; when set, it imports the URL into that board and returns Feedly's EntryID. It sends `POST /v3/entries/` with only a board tag and `alternate.href`. Live tests accepted this payload and enriched all six URLs in the Equans account. Feedly's published reference lists additional required metadata, so URL-only import is observed behavior rather than a documented guarantee. If the variable is unset, the command stops with a configuration warning. `boards add-url BOARD_ID URL` uses the same direct import flow. Both commands mutate the selected board.
 
 ## Monitoring
 
@@ -47,4 +46,4 @@ feedly search "PHP2Shell" --all --fetch --json > articles.json
 
 Human-readable article output uses Feedly's `canonicalUrl` (with alternate article-link fallbacks) and entry `id` for publisher links and reusable identifiers. IoC descriptions use only the documented `indicatorsOfCompromise.mentions` metadata from [article metadata](https://developers.feedly.com/reference/get-article-metadata). A nonempty list of nonempty objects supports a Feedly-attributed contains-IoC description; an empty list reports no extracted mentions, not proof of absence. Missing or malformed metadata is unknown. Brief JSON adds `iocStatus` (`present`, `not_reported`, `unknown`) using that same shared classification on every article. Existing `iocCount` values/omissions are retained for compatibility; malformed lists can have a positive legacy count but unknown status. Export links, Sigma rules and arbitrary content URLs do not establish IoC presence. Rendering does not hydrate entries or fetch publisher pages; use `search --fetch` to request entry metadata explicitly. Raw JSON and JSON+Markdown contracts remain unchanged.
 
-Offline tests exercise the CLI and the official SDK with mocked HTTP responses, including write request bodies. `scripts/smoke.py` makes read-only live requests with the caller's token and tests URL resolution with `--dry-run`. Account permissions and API entitlements can limit individual commands even on Enterprise plans.
+Offline tests exercise the CLI and the official SDK with mocked HTTP responses, including write request bodies. `scripts/smoke.py` makes read-only live requests with the caller's token. Account permissions and API entitlements can limit individual commands even on Enterprise plans.

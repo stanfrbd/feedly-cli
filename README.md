@@ -44,7 +44,19 @@ On PowerShell:
 $env:FEEDLY_TOKEN = "your-token"
 ```
 
-Use a Feedly token with access to the endpoints you need. Reading a profile, streams, boards, search, or CVE intelligence requires the corresponding Feedly API entitlements. `boards add-url` changes board contents unless `--dry-run` is set, and the token must have permission to edit that board. Feedly may restrict endpoints by plan or token scope.
+Use a Feedly token with access to the endpoints you need. Reading a profile, streams, boards, search, or CVE intelligence requires the corresponding Feedly API entitlements. `boards add-url` and `articles resolve-url` change board contents, and the token must have permission to edit the selected board. Feedly may restrict endpoints by plan or token scope.
+
+Set `FEEDLY_RESOLVE_URL_BOARD_ID` to the board ID used by `articles resolve-url`. The command imports each URL into that board and returns the EntryID. If the variable is missing, the command reports that it is not set and stops.
+
+```sh
+export FEEDLY_RESOLVE_URL_BOARD_ID='enterprise/TEAM/tag/BOARD_UUID'
+```
+
+On PowerShell:
+
+```powershell
+$env:FEEDLY_RESOLVE_URL_BOARD_ID = 'enterprise/TEAM/tag/BOARD_UUID'
+```
 
 ## Commands
 
@@ -62,12 +74,12 @@ feedly profile
 feedly folders list
 feedly feeds list
 feedly articles get ENTRY_ID
-feedly articles resolve-url URL [--source-stream STREAM_ID] [--count N] [--max-pages N] [--continuation TOKEN]
+feedly articles resolve-url URL
 feedly streams read STREAM_ID [--count N] [--continuation TOKEN] [--unread-only]
 feedly boards list
 feedly boards read BOARD_ID [--count N] [--continuation TOKEN]
 feedly boards watch BOARD_ID [--interval SECONDS] [--iterations N] [--count N] [--max-pages N]
-feedly boards add-url BOARD_ID URL [--source-stream STREAM_ID] [--max-pages N] [--count N] [--dry-run]
+feedly boards add-url BOARD_ID URL
 feedly boards add-entry BOARD_ID ENTRY_ID
 feedly search QUERY [--since DATE] [--before DATE] [--all] [--fetch] [--salience mention|about] [--count N] [--max-pages N] [--continuation TOKEN] [--stream-id STREAM_ID]
 feedly search --query-file request.json [--count N] [--continuation TOKEN]
@@ -135,27 +147,15 @@ Combined with `--json`, it retains the response structure and adds `contentMarkd
 
 ### Resolve a publisher URL to a Feedly entry
 
-`articles resolve-url` scans an indexed stream without requiring a board or changing account data. It returns `entryId`, `url`, `streamId` and `pagesScanned` with `--json`; terminal output shows complete, copyable values. The default source is the account's enterprise global stream. Use `--source-stream` (alias `--stream-id`) for a specific feed, folder or board; accounts without an enterprise default must supply a source.
+`articles resolve-url` requires `FEEDLY_RESOLVE_URL_BOARD_ID`. It imports the URL using `POST /v3/entries/` with only the board tag and `alternate.href`, then returns Feedly's EntryID. Feedly enriched the metadata for all six live-tested URLs. The JSON output includes `entryId`, `url`, `boardId` and `method: "board_import"`. If the environment variable is unset, the command stops with a clear configuration error; it does not scan streams.
 
 ```sh
-feedly articles resolve-url 'https://www.sophos.com/en-us/blog/chaos-in-teams-vishing' --json
-feedly articles resolve-url 'https://www.sophos.com/en-us/blog/chaos-in-teams-vishing' --source-stream 'feed/https://blogs.sophos.com/feed/' --json
-feedly articles resolve-url 'https://thehackernews.com/2026/10/attackers-use-microsoft-teams-it.html' --source-stream 'feed/http://thehackernews.com/feeds/posts/default' --json
-feedly articles resolve-url 'https://example.com/article' --source-stream 'feed/https://example.com/rss.xml' --max-pages 20 --count 100 --json
+export FEEDLY_RESOLVE_URL_BOARD_ID='enterprise/TEAM/tag/BOARD_UUID'
+feedly articles resolve-url 'https://any.run/cybersecurity-blog/pentagon-stealer-malware-analysis/' --json
 feedly articles get 'ENTRY_ID' --markdown
 ```
 
-The publisher-specific Sophos and The Hacker News examples were resolved in read-only live checks. The Hacker News (`thehackernews.com`) is a different publisher from Hacker News (`news.ycombinator.com`); use the correct indexed source. A focused source avoids scanning unrelated global-stream entries but is still subject to indexing/history and page limits.
-
-Matching is exact against Feedly's `canonicalUrl`, `url` or `alternate.href`. The command does not follow redirects, remove tracking parameters, normalize trailing slashes, fetch publisher pages, ingest a URL or fabricate an entry ID. Defaults are 100 entries per page and at most 10 pages; each option is bounded to 1–100.
-
-**URL edge-case policy:** valid absolute HTTP(S) URLs/IRIs are required. Invalid hosts/ports/percent escapes, raw whitespace/control characters, URL user credentials, non-HTTP schemes and relative URLs are rejected before CLI authentication; errors do not echo rejected URLs. Unicode DNS names/paths and bracketed IPv6 are accepted, but IPv6 zone identifiers and percent-encoded hostnames are unsupported. Encode reserved characters where required (for example `array%5B%5D=x`, not raw brackets outside the IPv6 host).
-
-Exact spelling remains the identity: query order, repeated parameters, blank values, tracking parameters, fragments, percent encodings, path case, scheme/host spelling, IDNA versus Unicode, default ports and slash variants are **not** collapsed. Even RFC-permitted syntactic normalization is not performed in this mode. A URL with `?id=42` must never silently resolve to a different article with `?id=43`. A tracking or redirect URL resolves only when Feedly explicitly lists that exact URL as a canonical/alternate link. [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986.html#section-6) discusses comparison/normalization; [RFC 6596](https://www.rfc-editor.org/rfc/rfc6596) makes canonical preference publisher-provided, not something inferred by dropping query strings.
-
-Multiple distinct entry IDs matching the exact URL **on the scanned page** cause an explicit ambiguity error (`api_error`, exit 6); repeated copies of the same ID are harmless. The error lists all matching IDs from that page, sorted and deduplicated: terminal output keeps each ID complete and copyable, and `--json` exposes `error.details.matchingEntryIds` alongside `matchingEntries` and `pagesScanned`. Use `articles get ENTRY_ID` to inspect a candidate, or `boards add-entry BOARD_ID ENTRY_ID` to add a selected candidate explicitly; no ID is chosen automatically. Successful resolution stops at the first matching page and does not certify global uniqueness across unscanned pages or streams. Choose a publisher feed or narrower source for deterministic resolution. Empty intermediate pages are followed if they contain a continuation; malformed articles/pages, invalid IDs and continuation cycles fail rather than appearing as no match.
-
-An exhausted source with no exact match returns `not_found` (exit 4), not a claim of global absence from Feedly. Reaching `--max-pages` while a continuation remains returns an **incomplete scan error** (`api_error`, exit 6), not “not found.” Use `--json` to obtain `error.details.continuation`, then repeat with the **same URL and source stream** plus `--continuation TOKEN`. If needed specify the default source's `error.details.streamId` explicitly. Page counts are per invocation, including resumed scans. Invalid API pages or repeated continuations fail explicitly. The command is a resolution record, not article content: `--markdown` and `--brief` are not supported; use `articles get` with the returned entry ID for those formats.
+Valid absolute HTTP(S) URLs are required. Invalid hosts/ports/percent escapes, raw whitespace/control characters, URL credentials, non-HTTP schemes and relative URLs are rejected before authentication; errors do not echo rejected URLs.
 
 ### Construct filtered searches for AI agents
 
@@ -233,10 +233,9 @@ feedly boards watch 'user/USER_ID/tag/BOARD_ID' --interval 30 --iterations 5
 
 ### Adding a URL to a board
 
-Adding a URL uses the same exact-match bounded resolver as `articles resolve-url`, then adds that article to the selected board. It does not ingest arbitrary URLs from the web. The default source is the global stream derived from the board ID, falling back to the account enterprise global stream; `--source-stream` (alias `--stream-id`) selects another stream. `--max-pages` bounds the scan, and `--dry-run` resolves the article without changing the board. An incomplete scan is an error, not “not found”; `boards add-url` preserves its existing dry-run JSON shape. `boards add-entry` adds an already-known Feedly entry ID directly.
+`boards add-url` imports the URL directly into the selected board and returns the EntryID. Feedly fills in the article metadata. `boards add-entry` adds an already-known Feedly entry ID directly.
 
 ```sh
-feedly boards add-url 'user/USER_ID/tag/BOARD_ID' 'https://example.com/article' --dry-run
 feedly boards add-url 'user/USER_ID/tag/BOARD_ID' 'https://example.com/article'
 feedly boards add-entry 'user/USER_ID/tag/BOARD_ID' 'ENTRY_ID'
 ```
@@ -334,7 +333,7 @@ feedly boards list
 feedly search 'CVE-2024-12345'
 ```
 
-To check URL resolution without a board write, use `boards add-url ... --dry-run`. A normal `boards add-url` call mutates the selected board.
+URL import commands write to the selected board. The read-only smoke script does not invoke them.
 
 Run `python scripts/smoke.py` for the read-only smoke suite. It never adds articles to boards and reports unavailable entitlements separately. The Vulnerability Agent endpoint can return HTTP 403 even when other CVE commands are available to the same token.
 

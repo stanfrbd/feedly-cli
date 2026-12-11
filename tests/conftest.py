@@ -9,6 +9,7 @@ import pytest
 def offline_environment(monkeypatch):
     """Require mocks for network access and never use a contributor's token."""
     monkeypatch.delenv("FEEDLY_TOKEN", raising=False)
+    monkeypatch.delenv("FEEDLY_RESOLVE_URL_BOARD_ID", raising=False)
 
     def deny_network(*args, **kwargs):
         raise AssertionError("Network access is disabled in tests; mock the HTTP response.")

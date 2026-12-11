@@ -178,15 +178,6 @@ def main() -> int:
         if page.get("items"):
             entry = page["items"][0]
             run("articles", "get", entry["id"])
-            url = entry.get("canonicalUrl") or next(
-                (link["href"] for link in entry.get("alternate", []) if link.get("href")),
-                None,
-            )
-            if url:
-                resolved = run("articles", "resolve-url", url, "--source-stream", board)
-                if resolved.get("entryId") != entry["id"] or resolved.get("url") != url:
-                    raise RuntimeError("articles resolve-url: ID/URL mismatch")
-                run("boards", "add-url", board, url, "--stream-id", board, "--dry-run")
     else:
         print("SKIP board-dependent checks: account has no boards")
     print("Read-only live checks completed; any entitlement denials are listed above.")

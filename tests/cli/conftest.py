@@ -18,6 +18,7 @@ def client():
         "feeds",
         "board_stream",
         "add_entry_to_board",
+        "import_url_to_board",
         "board_watch",
         "add_url_to_board",
         "search",

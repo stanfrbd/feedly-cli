@@ -20,9 +20,31 @@ def test_board_stream_and_add_entry_use_encoded_team_board(
 
 def test_board_resource_posts_add_entry(client, api_http, add_api_response, decode_request_json):
     add_api_response(api_http, responses.PUT, "/v3/tags/board", None)
-    resource = BoardAPI(client._transport, client._stream_api, client._discovery_api)
+    resource = BoardAPI(client._transport, client._stream_api)
     resource.add_entry("board", "entry")
     assert decode_request_json(api_http.calls[0]) == {"entryId": "entry"}
+
+
+def test_import_url_uses_only_board_tag_and_alternate(
+    client, api_http, add_api_response, decode_request_json
+):
+    url = "https://example.test/article"
+    board_id = "enterprise/example/tag/board"
+    add_api_response(api_http, responses.POST, "/v3/entries/", ["resolved-entry"])
+
+    result = client.import_url_to_board(board_id, url)
+
+    assert result == {
+        "entryId": "resolved-entry",
+        "url": url,
+        "boardId": board_id,
+        "method": "board_import",
+    }
+    assert api_http.calls[0].request.method == "POST"
+    assert decode_request_json(api_http.calls[0]) == {
+        "tags": [{"id": board_id}],
+        "alternate": [{"href": url, "type": "text/html"}],
+    }
 
 
 def test_board_watch_drains_all_pages(client, api_http, add_api_response):
@@ -56,56 +78,22 @@ def test_board_watch_fails_without_partial_output_when_bound_reached(
     assert len(api_http.calls) == 1
 
 
-def test_add_url_scans_exact_url_and_dry_run_skips_write(client, api_http, add_api_response):
+def test_add_url_imports_directly(client, api_http, add_api_response, decode_request_json):
     url = "https://example.test/article"
-    add_api_response(
-        api_http,
-        responses.GET,
-        "/v3/streams/contents",
-        {"items": [{"id": "wrong", "canonicalUrl": url + "/no"}], "continuation": "next"},
-    )
-    add_api_response(
-        api_http,
-        responses.GET,
-        "/v3/streams/contents",
-        {"items": [{"id": "right", "alternate": [{"href": url}]}]},
-    )
-    result = client.add_url_to_board("enterprise/a/tag/b", url, stream_id="source", dry_run=True)
+    board_id = "enterprise/a/tag/b"
+    add_api_response(api_http, responses.POST, "/v3/entries/", ["right"])
+
+    result = client.add_url_to_board(board_id, url)
+
     assert result == {
-        "boardId": "enterprise/a/tag/b",
+        "boardId": board_id,
         "entryId": "right",
         "url": url,
-        "dryRun": True,
+        "method": "board_import",
     }
-    assert len(api_http.calls) == 2
-    assert all(call.request.method == "GET" for call in api_http.calls)
-
-
-def test_add_url_scans_then_puts_once(client, api_http, add_api_response, decode_request_json):
-    url = "https://example.test/article"
-    add_api_response(
-        api_http,
-        responses.GET,
-        "/v3/streams/contents",
-        {"items": [{"id": "article", "canonicalUrl": url}]},
-    )
-    add_api_response(api_http, responses.PUT, "/v3/tags/enterprise%2Fa%2Ftag%2Fb", None)
-    client.add_url_to_board("enterprise/a/tag/b", url, stream_id="source")
-    assert len(api_http.calls) == 2
-    assert api_http.calls[1].request.method == "PUT"
-    assert decode_request_json(api_http.calls[1]) == {"entryId": "article"}
-
-
-def test_add_url_missing_exact_match_never_writes(client, api_http, add_api_response):
-    add_api_response(
-        api_http,
-        responses.GET,
-        "/v3/streams/contents",
-        {"items": [{"id": "wrong", "canonicalUrl": "https://example.test/no"}]},
-    )
-    with pytest.raises(FeedlyError) as caught:
-        client.add_url_to_board(
-            "enterprise/a/tag/b", "https://example.test/wanted", stream_id="source"
-        )
-    assert caught.value.code == "not_found"
-    assert all(call.request.method == "GET" for call in api_http.calls)
+    assert len(api_http.calls) == 1
+    assert api_http.calls[0].request.method == "POST"
+    assert decode_request_json(api_http.calls[0]) == {
+        "tags": [{"id": board_id}],
+        "alternate": [{"href": url, "type": "text/html"}],
+    }
